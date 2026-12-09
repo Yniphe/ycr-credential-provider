@@ -70,6 +70,10 @@ jobs:
               go build -buildvcs=false -trimpath -ldflags "${ldflags}" \
               -o "dist/lockbox-eso-provider-linux-${arch}" \
               ./cmd/lockbox-eso-provider
+            CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" \
+              go build -buildvcs=false -trimpath -ldflags "${ldflags}" \
+              -o "dist/openbao-kms-yandex-linux-${arch}" \
+              ./cmd/openbao-kms-yandex
           done
 
           (
@@ -79,10 +83,12 @@ jobs:
               ycr-credential-provider-linux-arm64 \
               lockbox-eso-provider-linux-amd64 \
               lockbox-eso-provider-linux-arm64 \
+              openbao-kms-yandex-linux-amd64 \
+              openbao-kms-yandex-linux-arm64 \
               > SHA256SUMS
           )
 
-      - name: Publish Lockbox provider container
+      - name: Publish container images
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -94,23 +100,32 @@ jobs:
           version="${RELEASE_TAG#v}"
           commit="$(git rev-parse HEAD)"
           build_date="$(git show -s --format=%cI HEAD)"
-          tags=(--tag "ghcr.io/${owner}/lockbox-eso-provider:${version}")
-          if [[ "${RELEASE_TAG}" != *-* ]]; then
-            tags+=(--tag "ghcr.io/${owner}/lockbox-eso-provider:latest")
-          fi
 
           docker buildx create --driver docker-container --use
-          docker buildx build \
-            --file Dockerfile.lockbox \
-            --platform linux/amd64,linux/arm64 \
-            --build-arg "VERSION=${RELEASE_TAG}" \
-            --build-arg "COMMIT=${commit}" \
-            --build-arg "BUILD_DATE=${build_date}" \
-            --provenance=true \
-            --sbom=true \
-            "${tags[@]}" \
-            --push \
-            .
+
+          for spec in \
+            "Dockerfile.lockbox:lockbox-eso-provider" \
+            "Dockerfile.openbao-kms:openbao-kms-yandex"
+          do
+            dockerfile="${spec%%:*}"
+            image="${spec##*:}"
+            tags=(--tag "ghcr.io/${owner}/${image}:${version}")
+            if [[ "${RELEASE_TAG}" != *-* ]]; then
+              tags+=(--tag "ghcr.io/${owner}/${image}:latest")
+            fi
+
+            docker buildx build \
+              --file "${dockerfile}" \
+              --platform linux/amd64,linux/arm64 \
+              --build-arg "VERSION=${RELEASE_TAG}" \
+              --build-arg "COMMIT=${commit}" \
+              --build-arg "BUILD_DATE=${build_date}" \
+              --provenance=true \
+              --sbom=true \
+              "${tags[@]}" \
+              --push \
+              .
+          done
 
       - name: Publish GitHub release
         env:
@@ -128,6 +143,8 @@ jobs:
             dist/ycr-credential-provider-linux-arm64 \
             dist/lockbox-eso-provider-linux-amd64 \
             dist/lockbox-eso-provider-linux-arm64 \
+            dist/openbao-kms-yandex-linux-amd64 \
+            dist/openbao-kms-yandex-linux-arm64 \
             dist/SHA256SUMS \
             --verify-tag \
             --title "Yandex Cloud providers ${RELEASE_TAG}" \

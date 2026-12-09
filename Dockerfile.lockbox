@@ -9,7 +9,7 @@ ARG COMMIT=none
 ARG BUILD_DATE=unknown
 
 WORKDIR /src
-COPY go.mod ./
+COPY go.mod go.sum ./
 COPY cmd ./cmd
 COPY internal ./internal
 
