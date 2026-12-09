@@ -7,8 +7,10 @@ Kubernetes clusters and Yandex Cloud:
   image pulls.
 - `lockbox-eso-provider`: loopback webhook sidecar that lets External Secrets
   Operator read Yandex Lockbox through Workload Identity Federation.
+- `openbao-kms-yandex`: OpenBao external KMS plugin for keyless Auto-Unseal
+  using Yandex Cloud KMS and Workload Identity Federation.
 
-Both components exchange short-lived, projected Kubernetes ServiceAccount
+All components exchange short-lived, projected Kubernetes ServiceAccount
 tokens for short-lived Yandex IAM tokens. They never require an authorized
 service account key.
 
@@ -83,11 +85,12 @@ curl --fail --location --remote-name "${base_url}/SHA256SUMS"
 sha256sum --check --ignore-missing SHA256SUMS
 ```
 
-The same release also contains `lockbox-eso-provider` Linux binaries and a
-multi-architecture image at:
+The same release also contains `lockbox-eso-provider` and `openbao-kms-yandex`
+Linux binaries and multi-architecture container images at:
 
 ```text
 ghcr.io/yniphe/lockbox-eso-provider:<version>
+ghcr.io/yniphe/openbao-kms-yandex:<version>
 ```
 
 The workflow can also release an existing tag through `workflow_dispatch`. A
@@ -225,6 +228,51 @@ Configuration:
 | `--allowed-secret-ids` | `LOCKBOX_ALLOWED_SECRET_IDS` | required |
 | `--timeout` | - | `10s` |
 | `--cache-safety-margin` | - | `5m` |
+
+## OpenBao external KMS plugin for Yandex Cloud KMS
+
+`openbao-kms-yandex` implements the OpenBao external KMS plugin gRPC interface
+(`go-kms-wrapping/plugin/v2`) for keyless Auto-Unseal with Yandex Cloud KMS. It:
+
+1. reads a projected Kubernetes ServiceAccount token from a file;
+2. exchanges it for a short-lived Yandex IAM token (cached in memory and
+   refreshed before expiry);
+3. envelope-encrypts OpenBao seal payloads locally with AES-256-GCM and wraps
+   the data encryption key via Yandex Cloud KMS (`https://kms.yandex`).
+
+Declare the plugin and seal in OpenBao v2.6+ / v2.7+:
+
+```hcl
+plugin_directory = "/openbao/plugins"
+
+plugin "kms" "yandex-kms" {
+  command = "openbao-kms-yandex"
+}
+
+seal "yandex-kms" {
+  kms_key_id         = "<YANDEX_KMS_KEY_ID>"
+  service_account_id = "<YANDEX_SERVICE_ACCOUNT_ID>"
+  token_path         = "/var/run/secrets/yandex.cloud/token"
+}
+```
+
+Configuration (`seal "yandex-kms"` attributes or `BAO_YANDEXKMS_*` /
+`VAULT_YANDEXKMS_*` environment variables when allowed):
+
+| Config attribute | Environment (`BAO_YANDEXKMS_*`) | Default |
+| --- | --- | --- |
+| `kms_key_id` | `BAO_YANDEXKMS_KEY_ID` | required |
+| `service_account_id` | `BAO_YANDEXKMS_SERVICE_ACCOUNT_ID` | required |
+| `token_path` | `BAO_YANDEXKMS_TOKEN_PATH` | `/var/run/secrets/yandex.cloud/token` |
+| `kms_endpoint` | `BAO_YANDEXKMS_ENDPOINT` | `https://kms.yandex` |
+| `iam_endpoint` | `BAO_YANDEXKMS_IAM_ENDPOINT` | `https://auth.yandex.cloud/oauth/token` |
+| `timeout` | `BAO_YANDEXKMS_TIMEOUT` | `10s` |
+| `cache_safety_margin` | `BAO_YANDEXKMS_CACHE_SAFETY_MARGIN` | `5m` |
+
+The container image is built `FROM scratch` and supports
+`-install-to=/plugins/openbao-kms-yandex` for shell-less Kubernetes init
+containers. Example OpenBao Helm values are in
+[`examples/openbao-kms-yandex`](examples/openbao-kms-yandex/README.md).
 
 ## Development
 

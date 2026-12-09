@@ -1,0 +1,72 @@
+# Values merged into the official openbao Helm chart (OpenBao v2.6+ / v2.7+).
+# Replace every angle-bracket placeholder before use and pin the image digest.
+
+server:
+  serviceAccount:
+    create: true
+    name: openbao
+
+  volumes:
+    - name: yandex-workload-identity
+      projected:
+        defaultMode: 0440
+        sources:
+          - serviceAccountToken:
+              path: token
+              audience: <YANDEX_WIF_AUDIENCE>
+              expirationSeconds: 3600
+    - name: kms-plugins
+      emptyDir: {}
+
+  volumeMounts:
+    - name: yandex-workload-identity
+      mountPath: /var/run/secrets/yandex.cloud
+      readOnly: true
+    - name: kms-plugins
+      mountPath: /openbao/plugins
+      readOnly: true
+
+  extraInitContainers:
+    - name: install-kms-plugin
+      image: ghcr.io/yniphe/openbao-kms-yandex:<VERSION>@sha256:<DIGEST>
+      imagePullPolicy: IfNotPresent
+      args:
+        - -install-to=/plugins/openbao-kms-yandex
+      volumeMounts:
+        - name: kms-plugins
+          mountPath: /plugins
+      resources:
+        requests:
+          cpu: 10m
+          memory: 16Mi
+        limits:
+          cpu: 100m
+          memory: 64Mi
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+            - ALL
+        readOnlyRootFilesystem: true
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+
+  ha:
+    enabled: true
+    raft:
+      enabled: true
+      config: |
+        plugin_directory = "/openbao/plugins"
+
+        plugin "kms" "yandex-kms" {
+          command = "openbao-kms-yandex"
+        }
+
+        seal "yandex-kms" {
+          kms_key_id         = "<YANDEX_KMS_KEY_ID>"
+          service_account_id = "<YANDEX_SERVICE_ACCOUNT_ID>"
+          token_path         = "/var/run/secrets/yandex.cloud/token"
+        }
